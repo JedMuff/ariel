@@ -65,7 +65,70 @@ def descriptors(genome: dict) -> dict:
         **{k: safe(lambda k=k: getattr(m, k)) for k in
            ("size", "joints", "limbs", "length_of_limbs", "coverage")},
         "branching": branching_2d(genome),
+        # Miras et al. (2018) size; the package's own "size" above is modules / grid-box
+        # volume. Coverage, proportion and symmetry from the real geometry: geometry().
+        "size_rel": genomes.module_count(genome) / PROTOCOL.max_modules,
     }
+
+
+SYM_TOL_M = 0.02   # a geom's mirror image must lie this close to a geom of the same size
+
+
+def geometry(genome: dict) -> dict:
+    """The geometric Miras et al. descriptors, adapted to 3D bodies and measured on the
+    body as built (at spawn, joints at zero, in the core's frame). The package's grid
+    (MorphologicalMeasures) places every child along fixed world directions, ignoring the
+    parent's orientation, so its bounding box, coverage and symmetry do not match the real
+    body. (Limbs, length of limbs, joints and branching are graph measures whose maxima
+    follow the faces a module can attach to, core 4 and brick 3, so they need no change.)
+
+      coverage_box    volume of the module geoms / volume of their 3D bounding box
+      proportion      middle / longest side of the 3D bounding box
+      height_ratio    vertical extent / longest horizontal side of the bounding box
+      symmetry_miras  for the best vertical plane through the core (searched every
+                      gait.MORPH_GRID_DEG degrees), the share of geoms off the plane whose
+                      mirror image is a geom of the same size (within SYM_TOL_M)"""
+    model, data = build_world(genome)
+    mujoco.mj_forward(model, data)
+    core = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "robot1_core")
+    rot, origin = data.xmat[core].reshape(3, 3), data.xpos[core]
+    gids = [g for g in range(model.ngeom) if model.body(int(model.geom_bodyid[g])).name.startswith("robot1_")
+            and model.geom_type[g] == mujoco.mjtGeom.mjGEOM_BOX]
+    centres = (data.geom_xpos[gids] - origin) @ rot
+    half = model.geom_size[gids]
+    corners = []
+    signs = np.array([[sx, sy, sz] for sx in (-1, 1) for sy in (-1, 1) for sz in (-1, 1)])
+    for k, g in enumerate(gids):
+        local = data.geom_xmat[g].reshape(3, 3)
+        corners.append(centres[k] + (signs * half[k]) @ (rot.T @ local).T)
+    corners = np.vstack(corners)
+    extent = np.ptp(corners, axis=0)
+    volume = float((8 * half.prod(axis=1)).sum())
+    sides = np.sort(extent)
+    return {"coverage_box": min(1.0, volume / float(extent.prod())),
+            "proportion": float(sides[1] / sides[2]),
+            "height_ratio": float(extent[2] / max(extent[:2])),
+            "symmetry_miras": plane_symmetry(centres, half)}
+
+
+def plane_symmetry(centres: np.ndarray, half: np.ndarray) -> float:
+    """Best share, over vertical planes through the origin, of the geoms off the plane
+    whose mirror image lies within SYM_TOL_M of a geom of the same size."""
+    sizes = np.sort(half, axis=1).round(4)
+    same = np.all(sizes[:, None] == sizes[None], axis=-1)
+    best = 0.0
+    for deg in np.arange(0.0, 180.0, gait.MORPH_GRID_DEG):
+        a = np.deg2rad(deg)
+        n = np.array([np.cos(a), np.sin(a), 0.0])   # plane normal (horizontal)
+        dist = centres @ n
+        off = np.abs(dist) > SYM_TOL_M
+        if not off.any():   # every part on the plane: mirror symmetric about it
+            return 1.0
+        mirrored = centres - 2 * dist[:, None] * n
+        d = np.linalg.norm(centres[None] - mirrored[:, None], axis=-1)   # [i mirrored, j]
+        hit = (np.where(same, d, np.inf) < SYM_TOL_M).any(axis=1)
+        best = max(best, float(hit[off].mean()))
+    return best
 
 
 PLANAR_FACES = {"CORE": {"FRONT", "BACK", "LEFT", "RIGHT"}, "BRICK": {"FRONT", "LEFT", "RIGHT"}}

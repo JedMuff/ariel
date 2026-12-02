@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from gait import analyse_episode, morph_plane
+from gait import analyse_episode, classify, episode_cycle, morph_plane
 
 DT, DURATION = 0.02, 20.0
 T = np.arange(round(DURATION / DT)) * DT
@@ -145,6 +145,43 @@ def test_static_body():
     P, Q = episode(pair(0.1, 0.15, static, static))
     ind, _ = analyse_episode(P, Q, DT)
     assert ind["rowing_label"] == "static"
+
+
+def chain(n=8, spacing=0.07, lag=0.1, axis=2, amp=0.03, freq=0.6):
+    """A midline chain behind the core; module i oscillates along `axis` (1 lateral,
+    2 vertical) `lag` cycles behind module i - 1, with amplitude growing to the tip."""
+    def motion(i):
+        def f(t):
+            out = np.zeros((len(t), 3))
+            out[:, axis] = amp * (1 + i / n) * np.sin(2 * np.pi * (freq * t - lag * i))
+            return out
+        return f
+    return [(-spacing * (i + 1), 0.0, motion(i)) for i in range(n)]
+
+
+def label(limbs, **kw):
+    P, Q = episode(limbs, **kw)
+    ind, _ = analyse_episode(P, Q, DT)
+    return classify(ind, episode_cycle(P, Q, DT)[0])
+
+
+@pytest.mark.parametrize("axis", [1, 2])
+def test_travelling_wave_along_midline_is_undulating(axis):
+    ind = label(chain(axis=axis))
+    assert ind["wave_plane"] == ("lat" if axis == 1 else "up")
+    assert ind["wave_index"] > 0.7 and ind["rowing_label"] == "undulating"
+
+
+@pytest.mark.parametrize("lag", [0.0, 0.5])
+def test_standing_wave_along_midline_is_midline(lag):
+    ind = label(chain(lag=lag))
+    assert ind["wave_index"] < 0.05 and ind["rowing_label"] == "midline"
+
+
+def test_undulation_needs_a_mostly_midline_stroke():
+    limbs = chain(n=3) + pair(0.1, 0.15, stroke(amp=0.12), stroke(amp=0.12))
+    ind = label(limbs)
+    assert ind["midline_amp_frac"] < 0.5 and ind["rowing_label"] == "rowing"
 
 
 def test_snap_splits_along_body_axis_when_travelling_off_axis():

@@ -31,9 +31,20 @@ TRANSIENT_S transient:
      LAG_ALT. Mostly lateral strokes are "lateral", in-phase strokes with little
      fore-aft sweep "no_sweep" (neither counts as rowing).
   4. Per episode, as shares of the RMS stroke of the moving off-midline modules:
-     paired_frac, rowing_frac, alternating_frac, aperiodic_frac, and
-     rowing_label (the gait class), the first that applies: static (nothing
-     moves), unpaired, aperiodic, rowing, alternating, mixed.
+     paired_frac, rowing_frac, alternating_frac, aperiodic_frac.
+  5. Undulation (undulation(), on the episode's mean gait cycle): in the
+     plane, vertical or lateral, that carries most of the stroke, the complex
+     amplitude z_m of every moving module at the cycle's dominant harmonic;
+     wave_index = 1 - |sum z_m^2| / sum |z_m|^2 is 0 for a standing wave (every
+     module in or against phase) and grows as the phases spread, as along a
+     wave travelling down a chain (about 0.36 for a quarter cycle of spread).
+     It needs no body topology, so it is only read for bodies whose stroke is
+     mostly midline (midline_amp_frac).
+  6. rowing_label (the gait class), the first that applies: static (nothing
+     moves), undulating (a travelling wave along the midline: midline_amp_frac
+     >= UNDULATE_MIDLINE_MIN, plane_share >= UNDULATE_PLANE_MIN, wave_index >=
+     UNDULATE_WAVE_MIN), midline (only midline modules move), unpaired,
+     aperiodic, rowing, alternating, mixed.
 
 Phase quality (new): how steadily a pair holds its phase relation. The pair's
 trajectories are cut into windows of one period (at the pair's mean
@@ -86,7 +97,12 @@ LOCK_MIN = 0.9          # phase_quality at or above this: a phase-locked pair
 LOCK_TOL = 0.1          # cycles, for lag_within_frac
 MIN_CYCLES = 3          # windows needed for a pair's phase quality
 
-LABELS = ("rowing", "alternating", "mixed", "aperiodic", "unpaired", "static")
+UNDULATE_MIDLINE_MIN = 0.5   # midline share of the moving stroke for an undulating body
+UNDULATE_PLANE_MIN = 0.5     # share of the cycle's variance in the wave's plane (vertical or lateral)
+UNDULATE_WAVE_MIN = 0.4      # wave_index at or above this: a travelling wave
+UNDULATE_MIN_MODULES = 3     # moving modules needed for a wave
+
+LABELS = ("undulating", "rowing", "alternating", "mixed", "aperiodic", "unpaired", "midline", "static")
 SIDE_CODE = {"core": 0, "left": 1, "right": -1, "midline": 2}
 
 
@@ -181,6 +197,41 @@ def episode_cycle(P: np.ndarray, Q: np.ndarray, dt: float) -> tuple[np.ndarray, 
     rms = cycle_rms(cycle)
     return cycle, {"period_s": float(period), "autocorr": float(autocorr), "aperiodic": aperiodic,
                    "cycle_rms_m": rms, "rel_amplitude": rms / size if size > 0 else float("nan")}
+
+
+def undulation(cycle: np.ndarray, heading_rad: float, size: float) -> dict:
+    """Undulation measures (module docstring, step 5) of a (M, P, 3) core-frame
+    mean cycle, core first, for a body travelling at heading_rad in the core's
+    frame with body size `size` (m)."""
+    nan = {"wave_plane": "", "plane_share": float("nan"), "wave_index": float("nan")}
+    c, s = np.cos(heading_rad), np.sin(heading_rad)
+    x = cycle[1:] @ np.array([[c, s, 0.0], [-s, c, 0.0], [0.0, 0.0, 1.0]]).T  # fore, lat, up
+    amp = np.sqrt((x ** 2).sum(axis=2).mean(axis=1))
+    x = x[amp > max(MOVE_FRAC * size, MOVE_MIN_M)]
+    if len(x) < UNDULATE_MIN_MODULES:
+        return nan
+    var = (x ** 2).mean(axis=1).sum(axis=0)
+    ax = 2 if var[2] >= var[1] else 1
+    F = np.fft.rfft(x[:, :, ax], axis=1)[:, 1:4]             # harmonics 1-3 of the cycle
+    if F.shape[1] == 0:
+        return nan
+    z = F[:, np.argmax((np.abs(F) ** 2).sum(axis=0))]
+    power = float((np.abs(z) ** 2).sum())
+    return {"wave_plane": "up" if ax == 2 else "lat", "plane_share": float(var[ax] / max(var.sum(), 1e-18)),
+            "wave_index": float(1 - np.abs((z ** 2).sum()) / power) if power > 0 else float("nan")}
+
+
+def is_undulating(ind: dict) -> bool:
+    return bool(ind.get("midline_amp_frac", 0.0) >= UNDULATE_MIDLINE_MIN
+                and ind.get("plane_share", 0.0) >= UNDULATE_PLANE_MIN
+                and ind.get("wave_index", 0.0) >= UNDULATE_WAVE_MIN)
+
+
+def classify(ind: dict, cycle: np.ndarray) -> dict:
+    """ind (analyse_episode) with the undulation measures of its mean cycle and the gait class."""
+    ind = {**ind, **undulation(cycle, np.deg2rad(ind["heading_deg"]), ind["body_size_m"])}
+    ind["rowing_label"] = label_of(ind, ind["stroke_total_m"])
+    return ind
 
 
 # ── Cycle distance (gait species) ─────────────────────────────────────────────
@@ -491,8 +542,14 @@ def analyse_episode(P: np.ndarray, Q: np.ndarray, dt: float, snap_deg: float = S
 
 
 def label_of(ind: dict, total_stroke: float) -> str:
-    if total_stroke <= 0:
+    """The gait class (module docstring, step 6). The undulation measures are
+    read only when ind has them (classify)."""
+    if ind.get("n_moving", 1) == 0:
         return "static"
+    if is_undulating(ind):
+        return "undulating"
+    if total_stroke <= 0:
+        return "midline"
     if ind["paired_frac"] < UNPAIRED_MAX:
         return "unpaired"
     if ind["aperiodic_frac"] > APERIODIC_MIN:

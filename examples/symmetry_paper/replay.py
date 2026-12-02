@@ -80,6 +80,7 @@ def _replay_job(ep: runs.Episode) -> tuple[dict, list[dict], Optional[np.ndarray
         score, P, Q, dt = record_episode(ep.genome, ep.brain, ep.weights)
         ind, pairs = gait.analyse_episode(P, Q, dt)
         cycle, cyc_stats = gait.episode_cycle(P, Q, dt)
+        ind = gait.classify(ind, cycle)
         row = {"key": ep.key, **ep.meta, "stored_score": ep.score, "score": score,
                **descriptors(ep.genome), **ind, **cyc_stats}
         return row, pairs, cycle.astype(np.float32), ""
