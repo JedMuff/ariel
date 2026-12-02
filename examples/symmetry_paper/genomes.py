@@ -4,6 +4,14 @@ bodies and offspring.
 
   tree            Standard: unconstrained tree genome
   tree_symmetric  Symmetric: mirror-symmetric about the y = 0 plane
+  tree_fixed      Standard (fixed): tree with a working subtree crossover
+  tree_symmetric_fixed
+                  Symmetric (fixed): tree_symmetric with a working subtree
+                  crossover and operators whose every change shows in the
+                  body (see _symmetric_fixed_ops)
+                  The two fixed genomes are not in GENOME_TYPES (the paper's
+                  five); tree and tree_symmetric's crossover_subtree never
+                  recombines (subtree_swap drops the attaching edge)
   tree_tied       Tied-matched: each placed module gets a randomly placed twin
                   with probability 0.47 (~64% of modules tied, as mirrored in
                   tree_symmetric), never at its mirror position
@@ -40,6 +48,7 @@ from ariel.ec.genotypes.tree.collision import prune_colliding_subtrees, prune_co
 from ariel.ec.genotypes.tree.operators import (
     _prune_invalid_edges,
     crossover_subtree,
+    crossover_subtree_attached,
     crossover_subtree_symmetric,
     get_tree_depth,
     mutate_hoist,
@@ -49,13 +58,18 @@ from ariel.ec.genotypes.tree.operators import (
     random_tree,
     random_tree_symmetric,
 )
-from ariel.ec.genotypes.tree.symmetry import MirrorAxis, mirror_face, symmetrize_genome
+from ariel.ec.genotypes.tree.symmetry import (
+    MirrorAxis,
+    mirror_face,
+    mirror_genome,
+    symmetrize_genome,
+)
 from ariel.ec.genotypes.tree.tree_genome import TreeGenome
 from ariel.ec.genotypes.tree.tying import crossover_tied, mutate_morph_tied, random_tree_tied, tied_fraction
 from ariel.ec.genotypes.tree.validation import validate_genome_dict
 
 import sim  # noqa: F401  (sets the zoo module geometry the collision checks use)
-from config import GENOME_TYPES, PROTOCOL, TIE_PROB_FULL, TIE_PROB_MATCHED, Protocol
+from config import ALL_GENOME_TYPES, PROTOCOL, TIE_PROB_FULL, TIE_PROB_MATCHED, Protocol
 
 AXIS = MirrorAxis.Y_ZERO
 
@@ -114,6 +128,21 @@ def _tree_ops(max_modules: int) -> GenomeOps:
     )
 
 
+def _tree_fixed_ops(max_modules: int) -> GenomeOps:
+    """Standard with a working subtree crossover (crossover_subtree_attached);
+    tree's crossover_subtree never recombines (see subtree_swap_attached)."""
+    def crossover(a: dict, b: dict) -> dict:
+        c1, c2 = crossover_subtree_attached(TreeGenome.from_dict(a), TreeGenome.from_dict(b))
+        return random.choice((c1, c2)).to_dict()
+
+    return GenomeOps(
+        "tree_fixed",
+        random=lambda: random_tree(max_modules).to_dict(),
+        crossover=crossover,
+        mutate=lambda g, rng: _mutate_tree(TreeGenome.from_dict(g), rng, max_modules).to_dict(),
+    )
+
+
 def _symmetric_ops(max_modules: int) -> GenomeOps:
     def crossover(a: dict, b: dict) -> dict:
         c1, c2 = crossover_subtree_symmetric(TreeGenome.from_dict(a), TreeGenome.from_dict(b), AXIS)
@@ -131,6 +160,110 @@ def _symmetric_ops(max_modules: int) -> GenomeOps:
         random=lambda: random_tree_symmetric(max_modules, AXIS).to_dict(),
         crossover=crossover,
         mutate=mutate,
+    )
+
+
+# ── Symmetric (fixed): every change shows in the body ─────────────────────────
+#
+# In tree_symmetric the ordinary operator runs on the whole symmetric genome
+# and symmetrize_genome then copies the primary (RIGHT) side of every mirror
+# pair onto the other side, so a change on the non-primary side is erased, and
+# a rotation changed on the midline is reset to DEG_0: about half the children
+# are clones of a parent (Appendix F).
+#
+# A symmetric parent is its own mirror image, so a change on the non-primary
+# side of the child is a change on the primary side of the child's mirror
+# image. _express symmetrises both and keeps the one whose body differs from
+# the parents (up to turning and mirroring, as body_distance compares bodies).
+# A change that symmetrisation still erases is one a symmetric body cannot
+# hold (a new rotation of a midline module, e.g. a point mutation or shrink of
+# a midline leaf, which only changes its rotation); it is drawn again (same
+# operator, new site and values), up to SYMMETRIC_REDRAWS times. A change that
+# leaves the raw genome's body as it was is a true no-op and kept, as in
+# Standard. Crossover is crossover_subtree_attached (a working swap).
+
+SYMMETRIC_REDRAWS = 20
+
+
+def _body_key(genome: TreeGenome | dict) -> str:
+    import body_distance  # noqa: PLC0415  (imports nothing from here)
+
+    d = genome.to_dict() if isinstance(genome, TreeGenome) else genome
+    return body_distance.canonical(body_distance.placements(d))
+
+
+def _symmetric_body(genome: TreeGenome) -> TreeGenome:
+    sym = symmetrize_genome(genome, AXIS)
+    prune_colliding_subtrees_symmetric(sym, AXIS)
+    return sym
+
+
+def _express(raw: TreeGenome, refs: list[TreeGenome | dict]) -> tuple[TreeGenome, bool]:
+    """(the symmetric body of raw that differs from every body in refs, True):
+    raw symmetrised, or its mirror image symmetrised; one at random if both
+    differ and are different bodies. (raw symmetrised, False) if neither
+    differs. raw is a symmetric genome after an asymmetric change."""
+    ref_keys = {_body_key(r) for r in refs}
+    options = [_symmetric_body(raw), _symmetric_body(mirror_genome(raw, AXIS))]
+    keys = [_body_key(o) for o in options]
+    changed = [k for k in range(2) if keys[k] not in ref_keys]
+    if not changed:
+        return options[0], False
+    if len(changed) == 2 and keys[0] != keys[1]:
+        return options[random.randrange(2)], True
+    return options[changed[0]], True
+
+
+def _change_symmetric(parent: TreeGenome, change: Callable[[TreeGenome], None], redraws: int) -> TreeGenome:
+    """change (in place) on a copy of the symmetric parent, expressed in the
+    body; drawn again while symmetrisation erases it (see above)."""
+    parent_key = _body_key(parent)
+    for _ in range(redraws + 1):
+        raw = copy.deepcopy(parent)
+        change(raw)
+        _prune_invalid_edges(raw)
+        prune_colliding_subtrees(raw)
+        if _body_key(raw) == parent_key:
+            return copy.deepcopy(parent)  # a true no-op
+        child, expressed = _express(raw, [parent])
+        if expressed:
+            return child
+    return child
+
+
+def _mutate_symmetric_fixed(genome: dict, rng: np.random.Generator, max_modules: int,
+                            redraws: int = SYMMETRIC_REDRAWS) -> TreeGenome:
+    """_mutate_tree's operators and probabilities, each change expressed."""
+    op = rng.choice(["point", "subtree", "shrink", "hoist"], p=[0.45, 0.35, 0.1, 0.1])
+    main = {"point": mutate_replace_node, "shrink": mutate_shrink, "hoist": mutate_hoist,
+            "subtree": lambda g: mutate_subtree_replacement(g, max_modules=max_modules)}[str(op)]
+    new = _change_symmetric(TreeGenome.from_dict(genome), main, redraws)
+
+    def rotate(g: TreeGenome) -> None:
+        noncore = [nid for nid in g.nodes if nid != IDX_OF_CORE]
+        if noncore:
+            nid = random.choice(noncore)
+            rots = [r.name for r in ALLOWED_ROTATIONS[ModuleType[g.nodes[nid]["type"]]]]
+            if rots:
+                g.nodes[nid]["rotation"] = random.choice(rots)
+
+    if rng.random() < 0.25:
+        new = _change_symmetric(new, rotate, redraws)
+    return new
+
+
+def _symmetric_fixed_ops(max_modules: int, redraws: int = SYMMETRIC_REDRAWS) -> GenomeOps:
+    def crossover(a: dict, b: dict) -> dict:
+        c1, c2 = crossover_subtree_attached(TreeGenome.from_dict(a), TreeGenome.from_dict(b))
+        raw = random.choice((c1, c2))
+        prune_colliding_subtrees(raw)
+        return _express(raw, [a, b])[0].to_dict()
+
+    return GenomeOps(
+        "tree_symmetric_fixed",
+        random=lambda: random_tree_symmetric(max_modules, AXIS).to_dict(),
+        crossover=crossover,
+        mutate=lambda g, rng: _mutate_symmetric_fixed(g, rng, max_modules, redraws).to_dict(),
     )
 
 
@@ -169,13 +302,17 @@ def genome_ops(name: str, protocol: Protocol = PROTOCOL) -> GenomeOps:
         return _tree_ops(m)
     if name == "tree_symmetric":
         return _symmetric_ops(m)
+    if name == "tree_fixed":
+        return _tree_fixed_ops(m)
+    if name == "tree_symmetric_fixed":
+        return _symmetric_fixed_ops(m)
     if name == "tree_tied":
         return _tied_ops(name, m, TIE_PROB_MATCHED)
     if name == "tree_tied_full":
         return _tied_ops(name, m, TIE_PROB_FULL)
     if name == "grn":
         return _grn_ops(m)
-    raise ValueError(f"Unknown genome type: {name!r} (expected one of {GENOME_TYPES})")
+    raise ValueError(f"Unknown genome type: {name!r} (expected one of {ALL_GENOME_TYPES})")
 
 
 # ── Body measures used by the validity check and the logs ─────────────────────

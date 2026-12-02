@@ -37,6 +37,8 @@ N_BOOT = 10_000
 # Figures: categorical slots validated with the dataviz palette checker (light
 # surface); identity is always also given by a legend or label.
 GENOME_COLOR = dict(zip(GENOME_TYPES, ("#eb6834", "#2a78d6", "#1baf7a", "#9a958a", "#8e5bc9")))
+# The fixed-operator reruns (config.EXTRA_GENOME_TYPES): darker shades of their originals.
+GENOME_COLOR |= {"tree_fixed": "#a8431c", "tree_symmetric_fixed": "#174f96"}
 INK, INK_2, GRID = "#1f1f1d", "#6b6a63", "#e4e3de"
 
 

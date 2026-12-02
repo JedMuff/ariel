@@ -24,8 +24,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 GENOME_TYPES: tuple[str, ...] = ("tree", "tree_symmetric", "tree_tied", "tree_tied_full", "grn")
+# Genomes outside the paper's five: runnable (evolve.py, conditions.py --genomes),
+# but not in GENOME_TYPES, which the analysis scripts loop over.
+EXTRA_GENOME_TYPES: tuple[str, ...] = ("tree_fixed", "tree_symmetric_fixed")
+ALL_GENOME_TYPES: tuple[str, ...] = GENOME_TYPES + EXTRA_GENOME_TYPES
 GENOME_LABEL = {"tree": "Standard", "tree_symmetric": "Symmetric", "tree_tied": "Tied-matched",
-                "tree_tied_full": "Tied-full", "grn": "GRN"}
+                "tree_tied_full": "Tied-full", "grn": "GRN", "tree_fixed": "Standard (fixed)",
+                "tree_symmetric_fixed": "Symmetric (fixed)"}
 BRAIN_KINDS: tuple[str, ...] = ("bang_bang", "dann", "ann", "cpg")
 BRAIN_LABEL = {"bang_bang": "Bang-bang", "dann": "DANN", "ann": "ANN", "cpg": "CPG"}
 BUDGETS: tuple[int, ...] = (100, 200, 800)  # learning evaluations per body

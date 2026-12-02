@@ -120,6 +120,21 @@ def mirror_rotation(rotation: str) -> str:
     return ROTATION_MIRROR_TABLE.get(rotation, rotation)
 
 
+def mirror_genome(genome: TreeGenome, axis: MirrorAxis) -> TreeGenome:
+    """Return the mirror image of the whole body about ``axis`` (same node ids).
+
+    Every face is mirrored (the outer table on the core's own edges, the inner
+    table below) and every rotation is mirrored. A genome that
+    `symmetrize_genome` produced is its own mirror image.
+    """
+    result = copy.deepcopy(genome)
+    for node in result.nodes.values():
+        node["rotation"] = mirror_rotation(node["rotation"])
+    for edge in result.edges:
+        edge["face"] = mirror_face(edge["face"], axis, is_outer=edge["parent"] == IDX_OF_CORE)
+    return result
+
+
 def is_on_midline(face: str, axis: MirrorAxis, *, is_outer: bool) -> bool:
     """Whether a child attached on ``face`` lies in the mirror plane itself."""
     if is_outer:

@@ -59,7 +59,7 @@ from typing import Optional
 import numpy as np
 
 import genomes
-from config import BRAIN_KINDS, GENOME_TYPES, PROTOCOL, Protocol
+from config import ALL_GENOME_TYPES, BRAIN_KINDS, PROTOCOL, Protocol
 from sim import genome_hash, make_pool, train_controllers
 
 STATE_VERSION = 1
@@ -247,7 +247,7 @@ class Run:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Experiment 1: body evolution with controller learning")
-    parser.add_argument("--genome", choices=GENOME_TYPES, required=True)
+    parser.add_argument("--genome", choices=ALL_GENOME_TYPES, required=True)
     parser.add_argument("--brain", choices=BRAIN_KINDS, required=True)
     parser.add_argument("--evals", type=int, required=True, help="learning evaluations per body")
     parser.add_argument("--seed", type=int, required=True)

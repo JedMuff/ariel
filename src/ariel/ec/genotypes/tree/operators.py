@@ -189,6 +189,61 @@ def crossover_subtree(a: TreeGenome, b: TreeGenome) -> tuple[TreeGenome, TreeGen
     return child1, child2
 
 
+def subtree_swap_attached(a: TreeGenome, b: TreeGenome, a_node: int, b_node: int) -> None:
+    """`subtree_swap` that attaches each inserted subtree where the removed one hung.
+
+    `subtree_swap` carries only a subtree's internal edges across and never
+    adds the edge from the old parent to the new subtree root, so the result
+    is disconnected, fails validation, and `crossover_subtree` returns copies
+    of the parents: it never recombines. Kept unchanged for reproducibility;
+    this is the working swap (`crossover_subtree_attached`).
+    """
+    def attachment(genome: TreeGenome, node: int) -> tuple[int, str]:
+        e = next(e for e in genome.edges if e["child"] == node)
+        return e["parent"], e["face"]
+
+    def extract(genome: TreeGenome, root: int):
+        g = genome.to_networkx()
+        subnodes = {root, *nx.descendants(g, root)}
+        edges = [copy.deepcopy(e) for e in genome.edges if e["parent"] in subnodes and e["child"] in subnodes]
+        return {n: copy.deepcopy(genome.nodes[n]) for n in subnodes}, edges
+
+    def graft(genome: TreeGenome, nodes: dict, edges: list, root: int, parent: int, face: str) -> None:
+        next_id = max(genome.nodes, default=-1) + 1
+        mapping = {old: next_id + k for k, old in enumerate(sorted(nodes))}
+        genome.nodes.update({mapping[n]: attr for n, attr in nodes.items()})
+        genome.edges.extend({**e, "parent": mapping[e["parent"]], "child": mapping[e["child"]]} for e in edges)
+        genome.edges.append({"parent": parent, "child": mapping[root], "face": face})
+
+    a_at, b_at = attachment(a, a_node), attachment(b, b_node)
+    a_sub, b_sub = extract(a, a_node), extract(b, b_node)
+    remove_subtree(a, a_node)
+    remove_subtree(b, b_node)
+    graft(a, *b_sub, b_node, *a_at)
+    graft(b, *a_sub, a_node, *b_at)
+    for g in (a, b):
+        _prune_invalid_edges(g)
+        _fix_terminal_hinges(g)
+
+
+def crossover_subtree_attached(a: TreeGenome, b: TreeGenome) -> tuple[TreeGenome, TreeGenome]:
+    """`crossover_subtree` with the working swap (`subtree_swap_attached`):
+    a random non-core subtree of each parent changes places. Parents are left
+    unmodified; copies of them if a child fails validation."""
+    child1, child2 = copy.deepcopy(a), copy.deepcopy(b)
+    n1 = [n for n in child1.nodes if n != IDX_OF_CORE]
+    n2 = [n for n in child2.nodes if n != IDX_OF_CORE]
+    if not n1 or not n2:
+        return child1, child2
+    subtree_swap_attached(child1, child2, random.choice(n1), random.choice(n2))
+    try:
+        validate_genome_dict(child1.to_dict())
+        validate_genome_dict(child2.to_dict())
+    except ValueError:
+        return copy.deepcopy(a), copy.deepcopy(b)
+    return child1, child2
+
+
 def crossover_subtree_symmetric(
     a: TreeGenome, b: TreeGenome, axis: MirrorAxis
 ) -> tuple[TreeGenome, TreeGenome]:

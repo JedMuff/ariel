@@ -24,7 +24,8 @@
 #   MEM        memory per task (sbatch --mem, e.g. 32G); unset = the cluster default. Each
 #              worker process takes ~0.7 GB, so allow ~0.75 GB per CPU
 #   PARTITION  [rome]       CPUS  [32]      THROTTLE [100]   MAX_ARRAY [1000]
-#   GENOMES    [all five] (pilot, e1) space-separated subset, e.g. "tree tree_symmetric"
+#   GENOMES    [all five] (pilot, e1) space-separated subset, e.g. "tree tree_symmetric"; also the
+#              fixed-operator genomes "tree_fixed tree_symmetric_fixed" (config.EXTRA_GENOME_TYPES)
 #   SEEDS      [20] (e1)    TIME_E100 [08:00:00]  TIME_E200 [14:00:00]  TIME_E800 [48:00:00]
 #   E2_PER_TASK [4] (body x brain jobs per task)  TIME_E2 [12:00:00]  E2_SEEDS [42-61]
 #   E4_PER_TASK [48] (bodies per task)  TIME_E4 [24:00:00]  E4_EVALS [10000]  E4_SEED [42]
@@ -146,7 +147,7 @@ case "${1:-}" in
         EXTRA_EXPORT=",PER_TASK=$per" array replay.sh "$LISTS/replay_gens.txt" "$n" --job-name sym-replay-gens
         ;;
     *)
-        sed -n '2,32p' "$0"
+        sed -n '2,33p' "$0"
         exit 1
         ;;
 esac

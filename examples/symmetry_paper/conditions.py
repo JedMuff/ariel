@@ -25,7 +25,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from config import BRAIN_KINDS, BUDGETS, GENOME_TYPES
+from config import ALL_GENOME_TYPES, BRAIN_KINDS, BUDGETS, GENOME_TYPES
 
 FIRST_SEED = 42
 COST = {"ann": 1.3}  # relative cost per evaluation, for ordering only
@@ -49,7 +49,7 @@ def main() -> None:
     ap.add_argument("what", choices=("e1", "pilot", "e2"))
     ap.add_argument("--seeds", type=int, default=20)
     ap.add_argument("--evals", type=int, nargs="+", default=list(BUDGETS))
-    ap.add_argument("--genomes", nargs="+", choices=GENOME_TYPES, default=list(GENOME_TYPES))
+    ap.add_argument("--genomes", nargs="+", choices=ALL_GENOME_TYPES, default=list(GENOME_TYPES))
     ap.add_argument("--bodies", type=Path, help="e2: sample_bodies.py output")
     args = ap.parse_args()
     if args.what == "e2":
